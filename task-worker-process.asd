@@ -1,5 +1,5 @@
 (defsystem "task-worker-process"
-  :version "0.1.0"
+  :version "0.2.0"
   :description "Run task-protocol queue jobs each in its own child Lisp process with its own heap size"
   :author "egao1980"
   :license "MIT"
@@ -20,7 +20,7 @@
   :in-order-to ((test-op (test-op "task-worker-process/tests"))))
 
 (defsystem "task-worker-process/child"
-  :version "0.1.0"
+  :version "0.2.0"
   :description "The child side of task-worker-process: channel frames and the child entry point"
   :author "egao1980"
   :license "MIT"
@@ -50,6 +50,7 @@
                (:file "lease-test")
                (:file "concurrency-test")
                (:file "shutdown-test")
+               (:file "job-error-test")
                (:file "sql-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)

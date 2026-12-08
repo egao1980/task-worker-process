@@ -39,12 +39,23 @@
   (with-open-file (in pathname :external-format :utf-8)
     (%with-frame-syntax (read in))))
 
+(defun %condition-of-type-p (condition name package)
+  "T when CONDITION is of the type NAME in PACKAGE (both strings), NIL also
+   when that symbol does not exist in this Lisp."
+  (let ((type (and (find-package package) (find-symbol name package))))
+    (and type (typep condition type) t)))
+
 (defun %heap-exhausted-p (condition)
-  "T for heap exhaustion (SBCL: SB-KERNEL::HEAP-EXHAUSTED-ERROR). Not every
-   STORAGE-CONDITION: a control stack exhaustion is a handler error."
-  #+sbcl (let ((type (find-symbol "HEAP-EXHAUSTED-ERROR" "SB-KERNEL")))
-           (and type (typep condition type) t))
-  #-sbcl (typep condition 'storage-condition))
+  "T for heap exhaustion, per implementation. Not every STORAGE-CONDITION:
+   a control stack exhaustion is a handler error.
+   SBCL: SB-KERNEL::HEAP-EXHAUSTED-ERROR. ECL: EXT:STORAGE-EXHAUSTED. CCL:
+   a STORAGE-CONDITION other than its stack overflow. Others: any
+   STORAGE-CONDITION."
+  #+sbcl (%condition-of-type-p condition "HEAP-EXHAUSTED-ERROR" "SB-KERNEL")
+  #+ecl (%condition-of-type-p condition "STORAGE-EXHAUSTED" "EXT")
+  #+ccl (and (typep condition 'storage-condition)
+             (not (%condition-of-type-p condition "STACK-OVERFLOW-CONDITION" "CCL")))
+  #-(or sbcl ecl ccl) (typep condition 'storage-condition))
 
 (defun %error-frame (condition)
   "The :error frame for CONDITION (see channel.lisp)."

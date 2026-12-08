@@ -52,7 +52,3 @@
                      (channel-error-message c))))
   (:documentation "A malformed frame: a bad header, or a body that is not
    one readable form."))
-
-(defun %pending (name)
-  "The stub of every 0.1.0 child operation not implemented yet."
-  (error "task-worker-process 0.1.0: ~(~a~) is not implemented yet" name))

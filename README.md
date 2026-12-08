@@ -35,6 +35,12 @@ The handler lives in `my-batch` and is loaded in the child only:
   (list :output "a.out"))
 ```
 
+## Changes
+
+- 0.2.0: `:on-job-error` hook (job thread and claim errors are no longer
+  dropped silently, #3); per-implementation heap exhaustion check,
+  `:child-implementation`, `heap-exhausted-log-patterns` (#4).
+
 ## 0.1.0 (contract)
 
 Status: implemented (team-solve: 38 tests). The spec is the file headers (`src/supervisor.lisp`,
@@ -50,7 +56,7 @@ through `process-backend-uiop`). Tests add `task-backend-sql` 0.2.0 +
 | Piece | API |
 |-------|-----|
 | Registry | `make-handler-registry` · `define-job-handler registry kind handler &key systems timeout` · `find-job-handler` (`:errorp`) · `remove-job-handler` · `list-job-handlers` · `job-handler-kinds` · readers `job-handler-kind/-function/-systems/-timeout` |
-| Supervisor | `make-process-supervisor queue registry &key worker-id lease-seconds heartbeat-interval poll-interval claim-interval heap-sizes default-heap-mb cancel-grace lisp-command source-registry work-directory keep-work-directories on-child-failure` · `run-next-job` · `start-supervisor` · `stop-supervisor &key grace killed wait` · `supervisor-state` · `supervisor-running-jobs` · `supervisor-child-pid` · `job-heap-mb` · `default-lisp-command` |
+| Supervisor | `make-process-supervisor queue registry &key worker-id lease-seconds heartbeat-interval poll-interval claim-interval heap-sizes default-heap-mb cancel-grace lisp-command source-registry work-directory keep-work-directories on-child-failure on-job-error child-implementation` · `run-next-job` · `start-supervisor` · `stop-supervisor &key grace killed wait` · `supervisor-state` · `supervisor-running-jobs` · `supervisor-child-pid` · `job-heap-mb` · `default-lisp-command` · `heap-exhausted-log-patterns` |
 | Child side (`task-worker-process/child`) | `child-main` · `frame-string` · `write-frame` · `read-frames` · `channel-error` · job directory names `+request-file+` `+channel-file+` `+cancel-file+` `+log-file+` `+boot-file+` |
 | Conditions | `worker-error` → `worker-configuration-error` (`use-value`) → `invalid-job-handler` (`use-value`); `unknown-job-kind` (`use-value`); `child-failure` (`continue` = fail the job, `retry-child`, `use-value` = complete with a value) |
 
@@ -79,6 +85,12 @@ Semantics in short:
   and finally completes, fails or acknowledges the job. A dead child
   (heap exhausted, crash, non-zero exit, signal, no result) fails the job
   with `"child failure (<reason>): <detail>"`; the supervisor keeps running.
+  Heap exhaustion comes from the child's error frame (checked per
+  implementation: SBCL, CCL, ECL), and for `:child-implementation :sbcl`
+  (the default) also from SBCL's fatal "Heap exhausted" in `child.log`.
+- **Errors in job threads.** A queue or worker error that ends a job
+  thread, or a failed claim, goes to `:on-job-error` (condition, job id or
+  NIL); by default one line on `*error-output*`.
 - **Timeout and cancel.** A per-kind timeout kills the child (`timeout`).
   A cancel request creates `cancel` in the job directory (the handler's
   `cancel-requested-p`); after `:cancel-grace` seconds the child is killed;
