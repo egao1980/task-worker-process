@@ -157,8 +157,8 @@
 ;;;      :launch-failed  "could not start: <the PROCESS-ERROR's report>"
 ;;;      :protocol-error "<what could not be written or read>"
 ;;;    and EXIT-CODE, LOG-TAIL, JOB-ID and KIND set. The classification is
-;;;    one function (a small, total mapping from exit code, frames and log
-;;;    to a reason; a logic-protocol migration candidate if it grows).
+;;;    the outcome rules (outcome.lisp, logic-protocol) over the kill cause,
+;;;    exit code, frames and log; CHILD-FAILURE-PROOF is their proof.
 ;;;    Restarts around the signal (established by the runner):
 ;;;      CONTINUE        (default) (FAIL-JOB … :ERROR condition): the job's
 ;;;                      FAILURE is the report, "child failure (<reason>):
@@ -480,8 +480,9 @@
                 (subseq text (max 0 (- (length text) 4096)))))))
       (file-error () nil))))
 
-(defun %failure-outcome (launch reason detail)
-  "→ (:FAILURE child-failure), the condition made, not signalled."
+(defun %failure-outcome (launch reason detail &optional proof)
+  "→ (:FAILURE child-failure), the condition made, not signalled. PROOF: the
+   outcome rules' proof (outcome.lisp), when they decided it."
   (let ((job (%l-job launch)))
     (list :failure
           (make-condition 'child-failure
@@ -489,43 +490,48 @@
                           :exit-code (%l-exit-code launch)
                           :log-tail (or (%l-log-tail launch) (%log-tail (%l-dir launch)))
                           :job-id (task-protocol:job-id job)
-                          :kind (task-protocol:job-kind job)))))
+                          :kind (task-protocol:job-kind job)
+                          :proof proof))))
 
 (defun %classify (supervisor launch)
-  "The outcome of a reaped child: the one total mapping of the file
-   header's Outcomes (kill cause, exit code, frames, log → outcome).
+  "The outcome of a reaped child: the file header's Outcomes, decided by the
+   outcome rules (outcome.lisp) over the launch's observations; the failure
+   carries their proof.
    → (:LOST) | (:RELEASED) | (:CANCEL) | (:COMPLETE value)
      | (:FAILURE child-failure)."
   (setf (%l-log-tail launch) (%log-tail (%l-dir launch)))
-  (let ((code (%l-exit-code launch))
-        (frame (%l-final launch))
-        (why (%l-killed launch))
-        (log (or (%l-log-tail launch) "")))
-    (flet ((fail (reason detail) (%failure-outcome launch reason detail)))
-      (cond
-        ((eq why :lost) '(:lost))
-        ((and (eq why :shutdown) (eq (%shutdown-mode supervisor) :release)) '(:released))
-        ((%l-cancel-deadline launch) '(:cancel))
-        ((and (eql code 0) (eq (first frame) :result)) (list :complete (second frame)))
-        ((eq why :protocol) (fail :protocol-error (%l-detail launch)))
-        ((eq why :timeout)
-         (fail :timeout (format nil "timed out after ~a s"
-                                (job-handler-timeout (%l-handler launch)))))
-        ((eq why :shutdown) (fail :shutdown "killed at supervisor shutdown"))
-        ((or (and (eq (first frame) :error) (getf (rest frame) :heap-exhausted))
-             (some (lambda (pattern) (search pattern log))
-                   (heap-exhausted-log-patterns
-                    (%supervisor-child-implementation supervisor))))
-         (fail :heap-exhausted (format nil "heap exhausted (~a MB)"
-                                       (or (%l-heap-mb launch) "default"))))
-        ((eq (first frame) :error)
-         (fail :handler-error (format nil "~a: ~a" (getf (rest frame) :type)
-                                      (getf (rest frame) :message))))
-        ((and code (> code 128))
-         (fail :signal (format nil "killed by signal ~d" (- code 128))))
-        ((and code (/= code 0))
-         (fail :exit (format nil "exited with code ~d" code)))
-        (t (fail :no-result "exited with code 0 without a result"))))))
+  (let* ((frame (%l-final launch))
+         (log (or (%l-log-tail launch) ""))
+         (facts (%outcome-facts
+                 :killed (%l-killed launch)
+                 :release-on-shutdown (eq (%shutdown-mode supervisor) :release)
+                 :cancel-requested (and (%l-cancel-deadline launch) t)
+                 :exit-code (%l-exit-code launch)
+                 :final (first frame)
+                 :heap-flag (and (eq (first frame) :error)
+                                 (getf (rest frame) :heap-exhausted) t)
+                 :heap-log (and (some (lambda (pattern) (search pattern log))
+                                      (heap-exhausted-log-patterns
+                                       (%supervisor-child-implementation supervisor)))
+                                t))))
+    (multiple-value-bind (outcome proof) (%decide-outcome facts)
+      (flet ((fail (detail) (%failure-outcome launch outcome detail proof)))
+        (ecase outcome
+          (:lost '(:lost))
+          (:released '(:released))
+          (:cancel '(:cancel))
+          (:complete (list :complete (second frame)))
+          (:protocol-error (fail (%l-detail launch)))
+          (:timeout (fail (format nil "timed out after ~a s"
+                                  (job-handler-timeout (%l-handler launch)))))
+          (:shutdown (fail "killed at supervisor shutdown"))
+          (:heap-exhausted (fail (format nil "heap exhausted (~a MB)"
+                                         (or (%l-heap-mb launch) "default"))))
+          (:handler-error (fail (format nil "~a: ~a" (getf (rest frame) :type)
+                                        (getf (rest frame) :message))))
+          (:signal (fail (format nil "killed by signal ~d" (- (%l-exit-code launch) 128))))
+          (:exit (fail (format nil "exited with code ~d" (%l-exit-code launch))))
+          (:no-result (fail "exited with code 0 without a result")))))))
 
 (defun %relay-progress (supervisor launch frame)
   (destructuring-bind (&key phase fraction message &allow-other-keys) (rest frame)

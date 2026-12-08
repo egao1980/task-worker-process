@@ -1,13 +1,16 @@
 (defsystem "task-worker-process"
-  :version "0.2.0"
+  :version "0.3.0"
   :description "Run task-protocol queue jobs each in its own child Lisp process with its own heap size"
   :author "egao1980"
   :license "MIT"
   ;; bordeaux-threads: job threads and the claim loop (already in the graph
   ;; through task-backend-sql / sql-protocol and Rove). babel: through
   ;; process-backend-uiop; the channel's UTF-8 byte frames.
+  ;; logic-protocol + logic-backend-datalog: the outcome rules (outcome.lisp).
   :depends-on ((:version "task-protocol" "0.3.0")
                (:version "process-protocol" "0.4.1")
+               (:version "logic-protocol" "0.5.0")
+               (:version "logic-backend-datalog" "0.5.0")
                "process-backend-uiop"
                "bordeaux-threads"
                "task-worker-process/child")
@@ -16,11 +19,12 @@
   :components ((:file "package")
                (:file "conditions")
                (:file "registry")
+               (:file "outcome")
                (:file "supervisor"))
   :in-order-to ((test-op (test-op "task-worker-process/tests"))))
 
 (defsystem "task-worker-process/child"
-  :version "0.2.0"
+  :version "0.3.0"
   :description "The child side of task-worker-process: channel frames and the child entry point"
   :author "egao1980"
   :license "MIT"
@@ -44,6 +48,7 @@
                (:file "registry-test")
                (:file "config-test")
                (:file "outcome-test")
+               (:file "outcome-rules-test")
                (:file "run-test")
                (:file "failure-test")
                (:file "cancel-test")

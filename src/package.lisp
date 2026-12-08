@@ -17,6 +17,7 @@
            #:child-failure-exit-code
            #:child-failure-detail
            #:child-failure-log-tail
+           #:child-failure-proof
            #:child-failure-reason-type
            #:retry-child
 

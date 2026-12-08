@@ -66,7 +66,11 @@
            :documentation "One line saying what happened (see Outcomes).")
    (log-tail :initarg :log-tail :initform nil :reader child-failure-log-tail
              :documentation "The last (at most 4096) characters of the
-              child's log, or NIL."))
+              child's log, or NIL.")
+   (proof :initarg :proof :initform nil :reader child-failure-proof
+          :documentation "The outcome rules' proof of this reason (a
+           LOGIC-PROTOCOL:PROOF, outcome.lisp), or NIL when it failed before
+           the child ran (:LAUNCH-FAILED, a request it could not write)."))
   (:report (lambda (c s)
              (format s "child failure (~(~a~)): ~a"
                      (child-failure-reason c)
