@@ -37,6 +37,10 @@ The handler lives in `my-batch` and is loaded in the child only:
 
 ## Changes
 
+- 0.3.0: the outcome of a reaped child is decided by a logic-protocol rule
+  program (`src/outcome.lisp`, Datalog); `child-failure-proof` carries the
+  proof of the failure reason (#2). New deps: `logic-protocol` +
+  `logic-backend-datalog` 0.5.0.
 - 0.2.0: `:on-job-error` hook (job thread and claim errors are no longer
   dropped silently, #3); per-implementation heap exhaustion check,
   `:child-implementation`, `heap-exhausted-log-patterns` (#4).
