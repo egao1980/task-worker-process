@@ -48,6 +48,7 @@
            #:supervisor-heartbeat-interval
            #:supervisor-work-directory
            #:default-lisp-command
+           #:heap-exhausted-log-patterns
            #:job-heap-mb
            #:run-next-job
            #:start-supervisor
@@ -56,9 +57,3 @@
            #:supervisor-child-pid))
 
 (in-package #:task-worker-process)
-
-(defun %pending (name)
-  "The stub of every 0.1.0 operation not implemented yet."
-  (error 'worker-error
-         :message (format nil "task-worker-process 0.1.0: ~(~a~) is not implemented yet"
-                          name)))

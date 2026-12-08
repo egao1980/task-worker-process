@@ -59,6 +59,15 @@
 ;;;                        signalled (inside HANDLER-BIND): it may invoke one
 ;;;                        of the restarts below; when it returns, the
 ;;;                        default (CONTINUE) is taken
+;;;   ON-JOB-ERROR         NIL or a function (CONDITION JOB-ID): called when
+;;;                        an error ends a job thread or a claim of the
+;;;                        claim loop (Errors in job threads). JOB-ID is NIL
+;;;                        for a claim. NIL (default) writes one line to
+;;;                        *ERROR-OUTPUT*
+;;;   CHILD-IMPLEMENTATION :SBCL (default), another keyword, or NIL: the
+;;;                        child Lisp, for the heap exhaustion log check
+;;;                        (HEAP-EXHAUSTED-LOG-PATTERNS). NIL: no log check,
+;;;                        the child's :error frame only
 ;;; QUEUE must be a JOB-QUEUE and REGISTRY a HANDLER-REGISTRY (CHECK-TYPE).
 ;;; Any other refused value signals WORKER-CONFIGURATION-ERROR (OPTION =
 ;;; the keyword, VALUE) with a USE-VALUE restart taking a replacement,
@@ -136,9 +145,10 @@
 ;;;      :timeout        "timed out after <T> s"
 ;;;      :shutdown       "killed at supervisor shutdown"
 ;;;      :heap-exhausted "heap exhausted (<MB> MB)" — an :error frame with
-;;;                      :HEAP-EXHAUSTED T, or a log containing "Heap
-;;;                      exhausted" (SBCL's fatal message); <MB> is the
-;;;                      job's heap or "default"
+;;;                      :HEAP-EXHAUSTED T, or a log containing one of
+;;;                      (HEAP-EXHAUSTED-LOG-PATTERNS CHILD-IMPLEMENTATION)
+;;;                      (for :SBCL its fatal "Heap exhausted"); <MB> is
+;;;                      the job's heap or "default"
 ;;;      :handler-error  "<type>: <message>" from the :error frame
 ;;;      :signal         "killed by signal <N>" — exit code > 128, N = code
 ;;;                      - 128 (UIOP's convention)
@@ -164,6 +174,15 @@
 ;;; they reach the caller, after the child is killed; in a job thread they
 ;;; end that thread only (the claim loop keeps running).
 ;;;
+;;; Errors in job threads
+;;; ---------------------
+;;; A TASK-ERROR or WORKER-ERROR that ends a job thread, and a TASK-ERROR
+;;; from the claim loop's CLAIM-JOB (retried after CLAIM-INTERVAL), go to
+;;; ON-JOB-ERROR (or the default line on *ERROR-OUTPUT*), so an operator
+;;; sees why a job's outcome was not recorded. JOB-STATE-ERROR from a
+;;; terminal queue call (the job is no longer ours) is expected and not
+;;; reported. An error signalled by ON-JOB-ERROR itself is ignored.
+;;;
 ;;; Shutdown
 ;;; --------
 ;;; (STOP-SUPERVISOR S &key (GRACE 30) (KILLED :FAIL) (WAIT T)): the state
@@ -183,8 +202,9 @@
 ;;; A stopped supervisor is not restarted (START-SUPERVISOR signals
 ;;; WORKER-ERROR on it).
 ;;;
-;;; Not covered by 0.1.0: Windows and non-SBCL children (DEFAULT-LISP-COMMAND
-;;; is SBCL only; another Lisp needs its own LISP-COMMAND), a pool of warm
+;;; Not covered: Windows and non-SBCL default children (DEFAULT-LISP-COMMAND
+;;; is SBCL only; another Lisp needs its own LISP-COMMAND and
+;;; CHILD-IMPLEMENTATION), a pool of warm
 ;;; children, results larger than memory.
 
 (defclass process-supervisor ()
@@ -210,6 +230,9 @@
                           :reader %supervisor-keep-work-directories)
    (on-child-failure :initarg :on-child-failure
                      :reader %supervisor-on-child-failure)
+   (on-job-error :initarg :on-job-error :reader %supervisor-on-job-error)
+   (child-implementation :initarg :child-implementation
+                         :reader %supervisor-child-implementation)
    (state :initform :idle :accessor %supervisor-state)
    (lock :initform (bt:make-recursive-lock "task-worker-process supervisor")
          :reader %supervisor-lock)
@@ -266,7 +289,8 @@
                                   default-heap-mb (cancel-grace 5)
                                   lisp-command (source-registry :inherit)
                                   work-directory keep-work-directories
-                                  on-child-failure)
+                                  on-child-failure on-job-error
+                                  (child-implementation :sbcl))
   "A new :IDLE PROCESS-SUPERVISOR (see Construction in the file header)."
   (check-type queue task-protocol:job-queue)
   (check-type registry handler-registry)
@@ -303,7 +327,11 @@
                      (merge-pathnames "task-worker-process/"
                                       (uiop:temporary-directory))))
            (on-failure (check :on-child-failure on-child-failure
-                              (lambda (x) (typep x '(or null function))))))
+                              (lambda (x) (typep x '(or null function)))))
+           (on-error (check :on-job-error on-job-error
+                            (lambda (x) (typep x '(or null function)))))
+           (implementation (check :child-implementation child-implementation
+                                  (lambda (x) (typep x '(or null keyword))))))
       (make-instance 'process-supervisor
                      :queue queue :registry registry :worker-id worker-id
                      :lease-seconds lease :heartbeat-interval heartbeat
@@ -312,7 +340,8 @@
                      :cancel-grace grace :lisp-command command
                      :source-registry registry-form :work-directory work
                      :keep-work-directories (and keep-work-directories t)
-                     :on-child-failure on-failure))))
+                     :on-child-failure on-failure :on-job-error on-error
+                     :child-implementation implementation))))
 
 (defun supervisor-state (supervisor)
   ":IDLE, :RUNNING, :STOPPING or :STOPPED."
@@ -353,6 +382,16 @@
     (error 'worker-configuration-error
            :option :lisp-command :value nil
            :message "the default child command is SBCL only: give a :lisp-command")))
+
+(defun heap-exhausted-log-patterns (implementation)
+  "The strings whose presence in child.log marks heap exhaustion of a child
+   of IMPLEMENTATION (a keyword, as CHILD-IMPLEMENTATION), for a child that
+   died before it could write its :error frame. :SBCL → (\"Heap
+   exhausted\"), its fatal message. Any other implementation (or NIL) → ():
+   CCL and ECL signal a STORAGE-CONDITION the child turns into its frame."
+  (case implementation
+    (:sbcl '("Heap exhausted"))
+    (t '())))
 
 (defun job-heap-mb (supervisor job)
   "The heap size in MB for JOB (a task-protocol JOB) or NIL (see Heap
@@ -474,7 +513,9 @@
                                 (job-handler-timeout (%l-handler launch)))))
         ((eq why :shutdown) (fail :shutdown "killed at supervisor shutdown"))
         ((or (and (eq (first frame) :error) (getf (rest frame) :heap-exhausted))
-             (search "Heap exhausted" log))
+             (some (lambda (pattern) (search pattern log))
+                   (heap-exhausted-log-patterns
+                    (%supervisor-child-implementation supervisor))))
          (fail :heap-exhausted (format nil "heap exhausted (~a MB)"
                                        (or (%l-heap-mb launch) "default"))))
         ((eq (first frame) :error)
@@ -802,6 +843,17 @@
 
 ;;; Claim loop and shutdown
 
+(defun %report-job-error (supervisor condition job-id)
+  "Hand CONDITION to ON-JOB-ERROR, or write it to *ERROR-OUTPUT* (see
+   Errors in job threads). Never signals."
+  (handler-case
+      (let ((function (%supervisor-on-job-error supervisor)))
+        (if function
+            (funcall function condition job-id)
+            (format *error-output* "~&task-worker-process ~a: ~:[claim~;~:*job ~a~]: ~a~%"
+                    (supervisor-worker-id supervisor) job-id condition)))
+    (error () nil)))
+
 (defun %forget-thread (supervisor thread)
   (%with-supervisor-lock (supervisor)
     (setf (%supervisor-threads supervisor)
@@ -824,8 +876,8 @@
                   ;; a queue error (or a configuration error) ends this
                   ;; job's thread only; the child is already killed
                   (handler-case (%run-claimed-job supervisor job)
-                    (task-protocol:task-error () nil)
-                    (worker-error () nil))
+                    ((or task-protocol:task-error worker-error) (e)
+                      (%report-job-error supervisor e (task-protocol:job-id job))))
                (%forget-thread supervisor (bt:current-thread))))
            :name "task-worker-process job")
           (%supervisor-threads supervisor))))
@@ -835,7 +887,9 @@
        (loop while (eq :running (supervisor-state supervisor))
              do (let ((job (handler-case (%claim supervisor)
                              ;; a transient queue error: try again later
-                             (task-protocol:task-error () nil))))
+                             (task-protocol:task-error (e)
+                               (%report-job-error supervisor e nil)
+                               nil))))
                   (if job
                       (%start-job-thread supervisor job)
                       (%sleep-while-running supervisor
