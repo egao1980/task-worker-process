@@ -1,7 +1,7 @@
 (defsystem "task-worker-process"
   :version "0.3.0"
   :description "Run task-protocol queue jobs each in its own child Lisp process with its own heap size"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   ;; bordeaux-threads: job threads and the claim loop (already in the graph
   ;; through task-backend-sql / sql-protocol and Rove). babel: through
@@ -26,7 +26,7 @@
 (defsystem "task-worker-process/child"
   :version "0.3.0"
   :description "The child side of task-worker-process: channel frames and the child entry point"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("babel")
   :serial t
