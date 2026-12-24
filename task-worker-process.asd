@@ -38,7 +38,7 @@
 (defsystem "task-worker-process/tests"
   ;; The fixture handler system (tests/fixtures/) is loaded by the children
   ;; only, through the inherited source registry: no dependency here.
-  :depends-on ("task-worker-process" "rove" "bordeaux-threads"
+  :depends-on ("task-worker-process" (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2") "bordeaux-threads"
                "task-backend-sql" "sql-backend-sqlite3")
   :pathname "tests"
   :serial t
