@@ -74,8 +74,10 @@ Semantics in short:
   fresh child Lisp. The default command is this image's SBCL runtime and
   core with `--dynamic-space-size <MB>MB`, MB from the job's resource class
   (`:heap-sizes`, else `:default-heap-mb`). The child inherits the parent's
-  ASDF source registry and output translations (under `cl-repo test` /
-  `cl-repo run`: the project registry). `:lisp-command` replaces the
+  ASDF setup. Under `cl-repo test` or `cl-repo run`, it loads the file
+  named by `CL_REPO_IMAGE_SETUP`. Otherwise it copies the registry and
+  output translations, omitting functions from parent-only packages.
+  `:lisp-command` replaces the
   command (another Lisp, a wrapper, a container).
 - **Channel: a file, not stdout.** The child writes byte-length-framed
   s-expressions (progress, then one result or error) to `channel` in the job
