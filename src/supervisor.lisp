@@ -628,6 +628,22 @@
   (let ((symbol (find-symbol name '#:asdf)))
     (and symbol (boundp symbol) (symbol-value symbol))))
 
+(defun %child-output-translations (parameter)
+  "Omit function mappings whose names a fresh Lisp cannot read after REQUIRE ASDF."
+  (flet ((parent-only-p (entry)
+           (let ((target (and (consp entry) (consp (cdr entry)) (second entry))))
+             (when (and (consp target) (eq :function (first target)))
+               (let* ((name (second target))
+                      (package (and (symbolp name) (symbol-package name))))
+                 (not (and package
+                           (or (member package (list (find-package :cl) (find-package :asdf)
+                                                     (find-package :uiop)))
+                               (uiop:string-prefix-p "ASDF/" (package-name package))
+                               (uiop:string-prefix-p "UIOP/" (package-name package))))))))))
+    (if (and (consp parameter) (eq (first parameter) :output-translations))
+        (remove-if #'parent-only-p parameter)
+        parameter)))
+
 (defun %boot-text (supervisor directory)
   "The text of DIRECTORY's boot.lisp (see src/child/main.lisp). Every
    datum is printed readably (PRINT-NOT-READABLE otherwise); the code is
@@ -638,19 +654,22 @@
       (format out ";;; task-worker-process child boot file~%(require \"asdf\")~%")
       (case registry
         (:inherit
-         ;; NIL parameters: the parent's ASDF configured itself from the
-         ;; environment and defaults, which the child inherits anyway
-         (let ((sources (%asdf-parameter "*SOURCE-REGISTRY-PARAMETER*"))
-               (outputs (%asdf-parameter "*OUTPUT-TRANSLATIONS-PARAMETER*"))
-               (central (remove-if-not (lambda (e) (or (pathnamep e) (stringp e)))
-                                       asdf:*central-registry*)))
-           (when sources
-             (format out "(asdf:initialize-source-registry '~a)~%" (%readable sources)))
-           (when outputs
-             (format out "(asdf:initialize-output-translations '~a)~%" (%readable outputs)))
-           (when central
-             (format out "(setf asdf:*central-registry* (append '~a asdf:*central-registry*))~%"
-                     (%readable central)))))
+         (let ((setup (uiop:getenvp "CL_REPO_IMAGE_SETUP")))
+           (if setup
+               (format out "(load ~a)~%" (%readable setup))
+               ;; NIL parameters: the parent's ASDF configured itself from the
+               ;; environment and defaults, which the child inherits anyway
+               (let ((sources (%asdf-parameter "*SOURCE-REGISTRY-PARAMETER*"))
+                     (outputs (%child-output-translations (%asdf-parameter "*OUTPUT-TRANSLATIONS-PARAMETER*")))
+                     (central (remove-if-not (lambda (e) (or (pathnamep e) (stringp e)))
+                                             asdf:*central-registry*)))
+                 (when sources
+                   (format out "(asdf:initialize-source-registry '~a)~%" (%readable sources)))
+                 (when outputs
+                   (format out "(asdf:initialize-output-translations '~a)~%" (%readable outputs)))
+                 (when central
+                   (format out "(setf asdf:*central-registry* (append '~a asdf:*central-registry*))~%"
+                           (%readable central)))))))
         ((nil))
         (t (format out "(asdf:initialize-source-registry '~a)~%" (%readable registry))))
       (when asd

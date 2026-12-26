@@ -1,5 +1,5 @@
 (defsystem "task-worker-process"
-  :version "0.3.0"
+  :version "0.3.1"
   :description "Run task-protocol queue jobs each in its own child Lisp process with its own heap size"
   :author "Nikolai Matiushev"
   :license "MIT"
